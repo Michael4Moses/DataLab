@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "DataLab: Learn Data Science with Python",
+  "short_name": "DataLab",
+  "description": "Learn data science from zero with Python, lessons, exercises, quizzes and real datasets. Works offline after the first run.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F6F7F9",
+  "theme_color": "#1F46C8",
+  "categories": ["education"],
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

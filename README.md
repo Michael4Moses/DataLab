@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo-horizontal.svg" alt="DataLab: Learn data science with Python" width="420"></p>
+
 # DataLab: Learn Data Science with Python
 
 A single-page app that teaches data science from zero. Python runs **inside the browser** (via [Pyodide](https://pyodide.org)), so there is nothing to install.
@@ -12,7 +14,7 @@ A single-page app that teaches data science from zero. Python runs **inside the 
 
 ## Run it
 
-Open `index.html` in a modern browser. The first time you press Run, the browser downloads the Python engine (about 30 MB) from the jsDelivr CDN, so an internet connection is needed for that first run.
+Open `index.html` in a modern browser (installing and offline mode need the site to be served over HTTPS, for example on GitHub Pages). The first time you press Run, the browser downloads the Python engine (about 30 MB) from the jsDelivr CDN, so an internet connection is needed for that first run.
 
 ## Publish it with GitHub Pages
 
@@ -20,6 +22,18 @@ Open `index.html` in a modern browser. The first time you press Run, the browser
 2. Go to **Settings > Pages**.
 3. Under **Build and deployment**, choose **Deploy from a branch**, select `main` and `/ (root)`, then Save.
 4. After a minute your site is live at `https://<your-username>.github.io/<repository-name>/`.
+
+## Install it as an app (PWA)
+
+When the site is served over HTTPS (GitHub Pages does this), DataLab can be installed and used offline:
+
+- **Android (Chrome):** tap the **Install** button in the app header, or open the browser menu and choose **Install app** or **Add to Home screen**.
+- **iPhone / iPad (Safari):** tap **Share**, then **Add to Home Screen**.
+- **Windows / Mac / Chromebook (Chrome or Edge):** click the install icon in the address bar, or use the **Install** button in the app header.
+
+Offline: the lessons, quizzes and datasets are stored on the device straight away. The Python engine (about 30 MB) is downloaded the first time you press Run and then kept, so later visits also run code offline. The first Run needs internet.
+
+When you publish a new `index.html`, change `VERSION` at the top of `sw.js` (for example `datalab-v2`) so installed copies pick up the update.
 
 ## Datasets
 
@@ -33,6 +47,10 @@ The bundled datasets are the classic small real datasets that ship with scikit-l
 | iris | R. A. Fisher (1936), UCI ML Repository |
 
 See each source for its terms. The datasets are embedded inside `index.html` so the app works without downloading them.
+
+## Logo
+
+The logo files are in `assets/`: `logo-mark.svg`, `logo-mark-reversed.svg`, `logo-horizontal.svg` and `logo-horizontal-reversed.svg` (the wordmark uses the Sora font, falling back to a system font), plus `favicon.svg`. The app already shows the mark in its header and as the browser tab icon.
 
 ## Notes
 
