@@ -2922,6 +2922,48 @@ function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor
 /* ---------- PYTHON ENGINE (Pyodide, runs in the browser) ---------- */
 const PY='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
 let pyP=null,seabornOK=true;
+/* ---- keep the Python files on the device so they are downloaded only once ---- */
+const PYCACHE='datalab-py-v1';
+const PYSTAT={bytes:0,files:0,hits:0};
+let PYREADY=false;
+(function(){
+  try{
+    if(!('caches' in window)||!window.fetch||window.__dlFetch)return;
+    window.__dlFetch=true;
+    const orig=window.fetch.bind(window);
+    window.fetch=async function(input,init){
+      try{
+        const url=typeof input==='string'?input:(input&&input.url)||String(input||'');
+        const method=(init&&init.method)||(input&&input.method)||'GET';
+        const viaSW=navigator.serviceWorker&&navigator.serviceWorker.controller;
+        if(!viaSW&&method==='GET'&&url.indexOf('https://cdn.jsdelivr.net/pyodide/')===0){
+          const c=await caches.open(PYCACHE);
+          const hit=await c.match(url);
+          if(hit){PYSTAT.hits++;return hit}
+          const res=await orig(url,init&&init.integrity?{integrity:init.integrity}:undefined);
+          if(res&&res.status===200){
+            const len=parseInt(res.headers.get('content-length')||'0',10)||0;
+            const copy=res.clone();
+            try{await c.put(url,copy);PYSTAT.files++;PYSTAT.bytes+=len}catch(x){}
+          }
+          return res;
+        }
+      }catch(x){}
+      return orig(input,init);
+    };
+  }catch(x){}
+})();
+async function pyCacheInfo(){
+  try{
+    if(!('caches' in window))return{ok:false,files:0,mb:null};
+    const c=await caches.open(PYCACHE);const keys=await c.keys();
+    const wasm=keys.some(k=>/pyodide\.asm\.wasm/.test(k.url));
+    let mb=null;try{const est=await navigator.storage.estimate();mb=Math.round((est.usage||0)/1048576)}catch(x){}
+    PYREADY=wasm;return{ok:true,files:keys.length,mb,ready:wasm};
+  }catch(x){return{ok:false,files:0,mb:null}}
+}
+async function pyClearCache(){try{await caches.delete(PYCACHE)}catch(x){}PYREADY=false;pyP=null}
+
 const HELPER=`
 import matplotlib
 matplotlib.use("agg")
@@ -2941,7 +2983,11 @@ def _grab():
 function ensurePy(status){
   if(pyP)return pyP;
   pyP=(async()=>{
-    status('Starting Python (first run downloads ~30 MB, please wait up to a minute)…');
+    const first=!PYREADY;
+    const t0=PYSTAT.bytes;
+    const tick=setInterval(()=>{const mb=((PYSTAT.bytes-t0)/1048576);status(first?('Downloading Python (one time only)… '+(mb>0.1?mb.toFixed(1)+' MB so far':'starting')):'Starting Python from the copy saved on this device…')},500);
+    try{
+    status(first?'Downloading Python (one time only, about 30 MB). Please wait up to a minute…':'Starting Python from the copy saved on this device…');
     await new Promise((res,rej)=>{const s=document.createElement('script');s.src=PY+'pyodide.js';s.onload=res;s.onerror=()=>rej(new Error('script'));document.head.append(s)});
     const p=await loadPyodide({indexURL:PY});
     status('Loading NumPy, pandas and Matplotlib…');
@@ -2953,7 +2999,9 @@ function ensurePy(status){
     try{p.FS.mkdirTree('/datasets')}catch(x){}
     Object.keys(DATASETS).forEach(k=>p.FS.writeFile('/datasets/'+k+'.csv',DATASETS[k]));
     p.runPython(DSHELP);
+    PYREADY=true;try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(x){}
     return p;
+    }finally{clearInterval(tick)}
   })();
   pyP.catch(()=>{pyP=null});
   return pyP;
@@ -3152,9 +3200,26 @@ function miniQuiz(L,onChange){
 }
 
 /* ---------- VIEWS ---------- */
+
+function pyCard(compact){
+  const box=el('div',{class:'card'});
+  const line=el('p',{class:'stats'},'Checking…');
+  const msg=el('div',{class:'stats'});
+  const busy=(b)=>{[dl,ml,rm].forEach(x=>{x.disabled=b})};
+  const dl=el('button',{class:'b',onclick:async()=>{busy(true);msg.textContent='Starting…';try{await ensurePy(s=>msg.textContent=s);msg.textContent='✅ Python is saved on this device. You will not need to download it again.'}catch(x){msg.textContent='The download was interrupted. Tap again: files already saved are kept, so it carries on where it stopped.'}busy(false);refresh()}},'⬇ Download Python now');
+  const ml=el('button',{class:'b g',onclick:async()=>{busy(true);msg.textContent='Saving machine learning and SQL tools (extra download)…';try{const p=await ensurePy(s=>msg.textContent=s);await p.loadPackage(['scikit-learn','scipy','sqlite3']);msg.textContent='✅ Machine learning and SQL tools saved.'}catch(x){msg.textContent='Could not finish. Try again on a stronger connection.'}busy(false);refresh()}},'Also save machine-learning tools');
+  const rm=el('button',{class:'b g',onclick:async()=>{if(!confirm('Delete the saved Python copy? You would need to download it again.'))return;await pyClearCache();msg.textContent='Saved copy deleted.';refresh()}},'Delete saved copy');
+  async function refresh(){const i=await pyCacheInfo();
+    line.textContent=!i.ok?'This browser cannot save files for offline use, so Python may need to download again each visit.':i.ready?'✅ Python is saved on this device ('+i.files+' files'+(i.mb!=null?', about '+i.mb+' MB used by this app':'')+'). It will not download again.':'Python is not saved yet. Download it once (about 30 MB, best on Wi-Fi) and you can run code any time.';
+    dl.hidden=!!i.ready;ml.hidden=!i.ready;rm.hidden=!i.ready;
+    if(compact&&i.ready)box.hidden=true}
+  box.append(el('h3',{},'🐍 Python on this device'),line,el('div',{class:'row'},dl,ml,rm),msg);
+  refresh();return box;
+}
 function viewLearn(app){
   if(S.li==null){
     app.append(el('div',{class:'plain',html:'<b>Start at lesson 1</b> and go in order. Every lesson has a spoken summary, plain-English ideas, code you can run, a line-by-line explanation, and a <b>Check your understanding</b> section (exercises + mini quiz). Finish it to earn a 🏅 <b>Checked</b> badge. The badge is a recommendation; you are free to skip ahead.'}));
+    app.append(pyCard(true));
     LESSONS.forEach((L,i)=>{
       if(i===0||L.g!==LESSONS[i-1].g)app.append(el('div',{class:'grp'},GROUPS[L.g]));
       const st=lessonStatus(L);
@@ -3288,6 +3353,7 @@ function viewData(app){
 }
 function viewMore(app){
   onStatus=null;
+  app.append(pyCard(false));
   app.append(el('div',{class:'card'},el('h2',{},'🧭 How to learn effectively'),el('ul',{class:'pts'},
     ['<b>Type and run the code yourself.</b> Reading alone does not build skill.','<b>Change one thing, run again.</b> Break it on purpose, then fix it. That is how you learn.','<b>Read errors from the bottom up.</b> The last line says what went wrong.','<b>Little and often:</b> 30 minutes a day beats one long weekend session.','<b>Use the hints in order:</b> Hint 1 (tools), then Hint 2, and only then the solution.','<b>Use your own data.</b> Scores, sales or sports results are more fun than examples.','<b>Build one small project</b> from question to chart; that is your portfolio.','<b>Search the exact error message.</b> Every beginner has hit it before.'].map(h=>el('li',{html:h})))));
   app.append(el('div',{class:'card'},el('h2',{},'🗓 8-week roadmap'),el('ul',{class:'pts'},
@@ -3306,7 +3372,8 @@ function render(){
   progress();window.scrollTo(0,0);
 }
 function start(d){if(d&&typeof d==='object'){['tab','li','ei','pf','quiz','pm','ci'].forEach(k=>{if(k in d)S[k]=d[k]});if(d.done)S.done=fixDone(d.done);if(typeof d.best==='number')S.best=Math.max(S.best,d.best)}
-  if(S.li!=null&&!LESSONS[S.li])S.li=null;initTheme();render()}
+  if(S.li!=null&&!LESSONS[S.li])S.li=null;initTheme();render();
+  pyCacheInfo().then(i=>{if(i.ready)setTimeout(()=>{ensurePy(()=>{}).catch(()=>{})},2500)})}
 try{window.claude?.hot?.snapshot(()=>({tab:S.tab,li:S.li,ei:S.ei,pf:S.pf,pm:S.pm,ci:S.ci,quiz:S.quiz,done:S.done,best:S.best}))}catch(e){}
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 </script>

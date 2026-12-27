@@ -33,7 +33,11 @@ When the site is served over HTTPS (GitHub Pages does this), DataLab can be inst
 
 Offline: the lessons, quizzes and datasets are stored on the device straight away. The Python engine (about 30 MB) is downloaded the first time you press Run and then kept, so later visits also run code offline. The first Run needs internet.
 
-When you publish a new `index.html`, change `VERSION` at the top of `sw.js` (for example `datalab-v2`) so installed copies pick up the update.
+When you publish a new `index.html`, change `VERSION` at the top of `sw.js` (for example from `datalab-v2` to `datalab-v3`) so installed copies pick up the update.
+
+## Python is downloaded only once
+
+The Python files are saved on the device the first time (in the browser's Cache Storage, and by the service worker when installed). The **Python on this device** card on the Learn screen and in the Guide tab shows whether they are saved, can download everything in one go (best on Wi-Fi), and can delete the saved copy. If a download is interrupted, files already saved are kept and the next try continues from there.
 
 ## Datasets
 
