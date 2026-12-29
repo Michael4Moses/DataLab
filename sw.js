@@ -1,6 +1,6 @@
 /* DataLab service worker: offline support.
    Change VERSION whenever you publish a new index.html so installed copies refresh. */
-const VERSION = 'datalab-v2';
+const VERSION = 'datalab-v4';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 const CDN = 'cdn.jsdelivr.net';
 
