@@ -2922,7 +2922,7 @@ function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor
 
 /* ---------- PYTHON ENGINE (Pyodide, runs in the browser) ---------- */
 const PY='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
-let pyP=null,seabornOK=true,seabornLite=false;
+let pyP=null,seabornOK=true,seabornLite=false,seabornErr='';
 /* ---- keep the Python files on the device so they are downloaded only once ---- */
 const PYCACHE='datalab-py-v1';
 const PYSTAT={bytes:0,files:0,hits:0,err:''};
@@ -2997,17 +2997,17 @@ function ensurePy(status){
     await p.loadPackage(['numpy','pandas','matplotlib']);
     status('Loading seaborn…');
     seabornOK=false;
-    try{await p.loadPackage('seaborn');seabornOK=true}catch(e){}
+    try{await p.loadPackage('seaborn');seabornOK=true}catch(e){seabornErr='direct: '+String(e&&e.message||e).slice(0,80)}
     if(!seabornOK){
       try{
         await p.loadPackage('micropip');
         const mp=p.pyimport('micropip');
         await Promise.race([mp.install('seaborn'),new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),20000))]);
         p.runPython('import seaborn');seabornOK=true;
-      }catch(e){}
+      }catch(e){seabornErr+=' | pip: '+String(e&&e.message||e).slice(0,80)}
     }
     if(!seabornOK){
-      try{p.FS.writeFile('/home/pyodide/seaborn.py',SNSLITE);p.runPython('import sys\nif "/home/pyodide" not in sys.path: sys.path.insert(0,"/home/pyodide")\nimport seaborn');seabornOK=true;seabornLite=true}catch(e){}
+      try{p.FS.writeFile('/home/pyodide/seaborn.py',SNSLITE);p.runPython('import sys\nif "/home/pyodide" not in sys.path: sys.path.insert(0,"/home/pyodide")\nimport seaborn');seabornOK=true;seabornLite=true}catch(e){seabornErr+=' | built-in: '+String(e&&e.message||e).slice(-160)}
     }
     p.runPython(HELPER);
     status('Preparing the built-in datasets…');
@@ -3108,7 +3108,7 @@ function codeCell(o){
     run.disabled=true;msg.textContent='';msg.className='msg';figs.replaceChildren();out.hidden=false;out.className='out';out.textContent='Running…';
     try{
       const r=await runPy(ta.value,o.check,s=>out.textContent=s,needIn()&&inBox.value.trim()!==''?inBox.value.replace(/\n+$/,'').split('\n'):[]);
-      let txt=r.out;if(r.err){out.className='out err';txt=(txt?txt+'\n':'')+r.err;if(/seaborn/.test(r.err)&&!seabornOK)txt+='\n(seaborn could not be loaded. Reload the page and try again.)'}
+      let txt=r.out;if(r.err){out.className='out err';txt=(txt?txt+'\n':'')+r.err;if(/seaborn/.test(r.err)&&!seabornOK)txt+='\n(seaborn could not be loaded: '+seabornErr+')'}
       out.textContent=txt||(r.figs.length?'(chart below)':'(no printed output. Use print() to see values)');
       r.figs.forEach(b=>figs.append(el('img',{src:'data:image/png;base64,'+b,alt:'Chart output'})));
       if(o.check&&!r.err){if(r.pass){msg.className='msg ok';msg.textContent='✅ Correct! Well done.';o.onPass&&o.onPass()}else{msg.className='msg no';msg.textContent='❌ Not quite yet. Open Hint 1 (tools) or Hint 2 for help.'+(r.perr?' ('+r.perr.split('\n').pop()+')':'')}}
@@ -3230,7 +3230,10 @@ function pyCard(compact){
     line.textContent=!i.ok?'This browser cannot save files for offline use, so Python may need to download again each visit.':i.ready?'✅ Python is saved on this device ('+i.files+' files'+(i.mb!=null?', about '+i.mb+' MB used by this app':'')+'). It will not download again.':'Python is not saved yet. Download it once (about 30 MB, best on Wi-Fi) and you can run code any time.';
     dl.hidden=!!i.ready;ml.hidden=!i.ready;rm.hidden=!i.ready;
     if(compact&&i.ready)box.hidden=true}
-  box.append(el('h3',{},'🐍 Python on this device'),line,el('div',{class:'row'},dl,ml,rm),msg);
+  const diag=el('details',{},el('summary',{},'🔧 Details (send this to support if something fails)'),el('pre',{class:'out',id:'dldiag'},'…'));
+  diag.addEventListener('toggle',async()=>{if(!diag.open)return;const i=await pyCacheInfo();let per='?',q='?';try{per=String(await navigator.storage.persisted());const s=await navigator.storage.estimate();q=Math.round((s.quota||0)/1048576)+' MB quota, '+Math.round((s.usage||0)/1048576)+' MB used'}catch(x){}
+    diag.querySelector('pre').textContent=['address: '+location.origin,'cache api: '+('caches' in window),'service worker: '+('serviceWorker' in navigator)+(navigator.serviceWorker&&navigator.serviceWorker.controller?' (controlling)':' (not controlling)'),'saved files: '+i.files+(i.ready?' (engine saved)':' (engine NOT saved)'),'persistent storage: '+per,'storage: '+q,'save error: '+(PYSTAT.err||'none'),'seaborn: '+(seabornLite?'built-in version':seabornOK?'real':'not loaded')+(seabornErr?' ['+seabornErr+']':'')].join('\n')});
+  box.append(el('h3',{},'🐍 Python on this device'),line,el('div',{class:'row'},dl,ml,rm),msg,diag);
   refresh();return box;
 }
 function viewLearn(app){
