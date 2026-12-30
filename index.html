@@ -2989,7 +2989,7 @@ function ensurePy(status){
     const t0=PYSTAT.bytes;
     const tick=setInterval(()=>{const mb=((PYSTAT.bytes-t0)/1048576);status(first?('Downloading Python (one time only)… '+(mb>0.1?mb.toFixed(1)+' MB so far':'starting')):'Starting Python from the copy saved on this device…')},500);
     try{
-    try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(x){}
+    try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(x){}
     status(first?'Downloading Python (one time only, about 30 MB). Please wait up to a minute…':'Starting Python from the copy saved on this device…');
     await new Promise((res,rej)=>{const s=document.createElement('script');s.src=PY+'pyodide.js';s.onload=res;s.onerror=()=>rej(new Error('script'));document.head.append(s)});
     const p=await loadPyodide({indexURL:PY});
@@ -3014,7 +3014,7 @@ function ensurePy(status){
     try{p.FS.mkdirTree('/datasets')}catch(x){}
     Object.keys(DATASETS).forEach(k=>p.FS.writeFile('/datasets/'+k+'.csv',DATASETS[k]));
     p.runPython(DSHELP);
-    try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(x){}
+    try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(x){}
     const ci=await pyCacheInfo();NOSAVE=!ci.ready;
     return p;
     }finally{clearInterval(tick)}

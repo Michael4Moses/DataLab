@@ -1,6 +1,6 @@
 /* DataLab service worker: offline support.
    Change VERSION whenever you publish a new index.html so installed copies refresh. */
-const VERSION = 'datalab-v6';
+const VERSION = 'datalab-v7';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 const CDN = 'cdn.jsdelivr.net';
 
@@ -10,7 +10,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('datalab-') && k !== VERSION && k !== 'datalab-pyodide').map(k => caches.delete(k))))
+    caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('datalab-') && ![VERSION, 'datalab-pyodide', 'datalab-py-v1'].includes(k)).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
