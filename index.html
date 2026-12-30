@@ -2958,13 +2958,13 @@ let PYREADY=false;
 async function pyCacheInfo(){
   try{
     if(!('caches' in window))return{ok:false,files:0,mb:null};
-    const c=await caches.open(PYCACHE);const keys=await c.keys();
-    const wasm=keys.some(k=>/pyodide\.asm\.wasm/.test(k.url));
+    let keys=[],wasm=false;
+    for(const n of await caches.keys()){if(!(n===PYCACHE||n==='datalab-pyodide'))continue;const c=await caches.open(n);const ks=await c.keys();keys=keys.concat(ks);if(ks.some(k=>/pyodide\.asm\.wasm/.test(k.url)))wasm=true}
     let mb=null;try{const est=await navigator.storage.estimate();mb=Math.round((est.usage||0)/1048576)}catch(x){}
     PYREADY=wasm;return{ok:true,files:keys.length,mb,ready:wasm};
   }catch(x){return{ok:false,files:0,mb:null}}
 }
-async function pyClearCache(){try{await caches.delete(PYCACHE)}catch(x){}PYREADY=false;pyP=null}
+async function pyClearCache(){try{await caches.delete(PYCACHE);await caches.delete('datalab-pyodide')}catch(x){}PYREADY=false;pyP=null}
 
 const HELPER=`
 import matplotlib
