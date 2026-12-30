@@ -68,7 +68,7 @@ nav button span{display:block;font-size:1.3rem}nav button.on{color:var(--acc);fo
 
 <header>
   <div class="top"><h1><svg width="38" height="38" style="flex:none" viewBox="0 0 120 120" role="img" aria-label="DataLab logo"><defs><linearGradient id="gh" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3563F0"/><stop offset="1" stop-color="#12289A"/></linearGradient></defs><rect x="4" y="4" width="112" height="112" rx="28" fill="url(#gh)"/><path d="M22 94 H100" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round" fill="none"/><rect x="26" y="78" width="12" height="14" rx="2.5" fill="#FFFFFF"/><rect x="44" y="66" width="12" height="26" rx="2.5" fill="#FFFFFF"/><rect x="62" y="54" width="12" height="38" rx="2.5" fill="#FFFFFF"/><rect x="80" y="42" width="12" height="50" rx="2.5" fill="#FFFFFF"/><path d="M32 62 V48 H50 V38 H68 V26 H86" stroke="#F6C453" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="32" cy="62" r="5" fill="#F6C453" stroke="#1B3AB0" stroke-width="2"/><circle cx="50" cy="48" r="5" fill="#F6C453" stroke="#1B3AB0" stroke-width="2"/><circle cx="68" cy="38" r="5" fill="#F6C453" stroke="#1B3AB0" stroke-width="2"/><circle cx="86" cy="26" r="6.5" fill="none" stroke="#F6C453" stroke-width="3.5"/><circle cx="86" cy="26" r="2" fill="#F6C453"/></svg> DataLab</h1><button class="b" id="installbtn" hidden>⬇ Install</button><button class="b g" id="themebtn" aria-label="Switch light or dark theme">🌗 Auto</button></div>
-  <p>Learn data science from zero: how to get started with Python, lessons with a spoken summary, runnable code, checked exercises with hints, and quizzes. Light and dark themes.</p>
+  <p>Learn data science from zero: how to get started with Python, lessons with a spoken summaries, runnable code, practical projects, checked exercises and quizzes. Learn by building a portfolio.</p>
   <div class="bar"><i id="pbar"></i></div>
   <div class="stats" id="pstats"></div>
 </header>
@@ -2920,125 +2920,78 @@ function el(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v
 function linkList(arr){return el('div',{class:'links'},arr.map(([a,u,d])=>el('a',{href:u,target:'_blank',rel:'noopener'},'🔗 '+a,d?el('small',{},d):null)))}
 function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 
-/* ---------- PYTHON ENGINE (Pyodide, runs in the browser) ---------- */
+/* ---------- PYTHON ENGINE (Pyodide in an offline-capable Web Worker) ---------- */
 const PY='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
 let pyP=null,seabornOK=true,seabornLite=false,seabornErr='';
-/* ---- keep the Python files on the device so they are downloaded only once ---- */
 const PYCACHE='datalab-py-v1';
 const PYSTAT={bytes:0,files:0,hits:0,err:''};
-let NOSAVE=false;
-let PYREADY=false;
-(function(){
-  try{
-    if(!('caches' in window)||!window.fetch||window.__dlFetch)return;
-    window.__dlFetch=true;
-    const orig=window.fetch.bind(window);
-    window.fetch=async function(input,init){
-      try{
-        const url=typeof input==='string'?input:(input&&input.url)||String(input||'');
-        const method=(init&&init.method)||(input&&input.method)||'GET';
-        const viaSW=navigator.serviceWorker&&navigator.serviceWorker.controller;
-        if(!viaSW&&method==='GET'&&url.indexOf('https://cdn.jsdelivr.net/pyodide/')===0){
-          const c=await caches.open(PYCACHE);
-          const hit=await c.match(url);
-          if(hit){PYSTAT.hits++;return hit}
-          const res=await orig(url,init&&init.integrity?{integrity:init.integrity}:undefined);
-          if(res&&res.status===200){
-            const len=parseInt(res.headers.get('content-length')||'0',10)||0;
-            const copy=res.clone();
-            try{await c.put(url,copy);PYSTAT.files++;PYSTAT.bytes+=len}catch(x){PYSTAT.err=String(x&&x.name||x)}
-          }
-          return res;
-        }
-      }catch(x){PYSTAT.err=String(x&&x.name||x)}
-      return orig(input,init);
-    };
-  }catch(x){}
-})();
+let NOSAVE=false, PYREADY=false, pyWorker=null, pyRequestId=0;
+const pyPending=new Map();
+function pyRpc(type,payload={},status){
+  if(!pyWorker)throw new Error('Python worker is not available');
+  const id=++pyRequestId;
+  return new Promise((resolve,reject)=>{
+    pyPending.set(id,{resolve,reject,status});
+    pyWorker.postMessage({id,type,...payload});
+  });
+}
+function createPyWorker(){
+  if(pyWorker)return pyWorker;
+  pyWorker=new Worker('./py-worker.js');
+  pyWorker.onmessage=e=>{
+    const m=e.data||{},p=pyPending.get(m.id);if(!p)return;
+    if(m.type==='progress'){if(p.status)p.status(m.message);return}
+    pyPending.delete(m.id);
+    if(m.ok)p.resolve(m.result);else p.reject(new Error(m.error||'Python worker error'));
+  };
+  pyWorker.onerror=e=>{
+    const err=new Error(e.message||'Python worker failed');
+    for(const p of pyPending.values())p.reject(err);pyPending.clear();
+    pyWorker=null;pyP=null;
+  };
+  return pyWorker;
+}
 async function pyCacheInfo(){
   try{
     if(!('caches' in window))return{ok:false,files:0,mb:null};
     let keys=[],wasm=false;
-    for(const n of await caches.keys()){if(!(n===PYCACHE||n==='datalab-pyodide'))continue;const c=await caches.open(n);const ks=await c.keys();keys=keys.concat(ks);if(ks.some(k=>/pyodide\.asm\.wasm/.test(k.url)))wasm=true}
+    for(const n of await caches.keys()){
+      if(!(n===PYCACHE||n==='datalab-pyodide'))continue;
+      const c=await caches.open(n),ks=await c.keys();keys=keys.concat(ks);
+      if(ks.some(k=>/pyodide\.asm\.wasm/.test(k.url)))wasm=true;
+    }
     let mb=null;try{const est=await navigator.storage.estimate();mb=Math.round((est.usage||0)/1048576)}catch(x){}
     PYREADY=wasm;return{ok:true,files:keys.length,mb,ready:wasm};
   }catch(x){return{ok:false,files:0,mb:null}}
 }
-async function pyClearCache(){try{await caches.delete(PYCACHE);await caches.delete('datalab-pyodide')}catch(x){}PYREADY=false;pyP=null}
-
-const HELPER=`
-import matplotlib
-matplotlib.use("agg")
-import matplotlib.pyplot as plt
-import io, base64, warnings
-warnings.filterwarnings("ignore")
-def _grab():
-    out = []
-    for n in plt.get_fignums():
-        f = plt.figure(n)
-        b = io.BytesIO()
-        f.savefig(b, format="png", dpi=110, bbox_inches="tight")
-        out.append(base64.b64encode(b.getvalue()).decode())
-    plt.close("all")
-    return out
-`;
+async function pyClearCache(){
+  try{if(pyWorker){pyWorker.terminate();pyWorker=null}for(const [id,pending] of pyPending){pending.reject(new Error('The saved Python runtime was cleared. Start Python again to continue.'));pyPending.delete(id)}await caches.delete(PYCACHE);await caches.delete('datalab-pyodide')}catch(x){}
+  PYREADY=false;pyP=null;
+}
 function ensurePy(status){
   if(pyP)return pyP;
   pyP=(async()=>{
+    status('Preparing Python in the background…');
+    try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(x){}
+    createPyWorker();
     const first=!PYREADY;
-    const t0=PYSTAT.bytes;
-    const tick=setInterval(()=>{const mb=((PYSTAT.bytes-t0)/1048576);status(first?('Downloading Python (one time only)… '+(mb>0.1?mb.toFixed(1)+' MB so far':'starting')):'Starting Python from the copy saved on this device…')},500);
-    try{
-    try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(x){}
-    status(first?'Downloading Python (one time only, about 30 MB). Please wait up to a minute…':'Starting Python from the copy saved on this device…');
-    await new Promise((res,rej)=>{const s=document.createElement('script');s.src=PY+'pyodide.js';s.onload=res;s.onerror=()=>rej(new Error('script'));document.head.append(s)});
-    const p=await loadPyodide({indexURL:PY});
-    status('Loading NumPy, pandas and Matplotlib…');
-    await p.loadPackage(['numpy','pandas','matplotlib']);
-    status('Loading seaborn…');
-    seabornOK=false;
-    try{await p.loadPackage('seaborn');seabornOK=true}catch(e){seabornErr='direct: '+String(e&&e.message||e).slice(0,80)}
-    if(!seabornOK){
-      try{
-        await p.loadPackage('micropip');
-        const mp=p.pyimport('micropip');
-        await Promise.race([mp.install('seaborn'),new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),20000))]);
-        p.runPython('import seaborn');seabornOK=true;
-      }catch(e){seabornErr+=' | pip: '+String(e&&e.message||e).slice(0,80)}
-    }
-    if(!seabornOK){
-      try{p.FS.writeFile('/home/pyodide/seaborn.py',SNSLITE);p.runPython('import sys\nif "/home/pyodide" not in sys.path: sys.path.insert(0,"/home/pyodide")\nimport seaborn');seabornOK=true;seabornLite=true}catch(e){seabornErr+=' | built-in: '+String(e&&e.message||e).slice(-160)}
-    }
-    p.runPython(HELPER);
-    status('Preparing the built-in datasets…');
-    try{p.FS.mkdirTree('/datasets')}catch(x){}
-    Object.keys(DATASETS).forEach(k=>p.FS.writeFile('/datasets/'+k+'.csv',DATASETS[k]));
-    p.runPython(DSHELP);
-    try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(x){}
+    status(first?'Downloading Python (first use)…':'Starting Python from this device…');
+    await pyRpc('init',{py:PY,datasets:DATASETS,helper:HELPER,dshelp:DSHELP,snslite:SNSLITE},status);
     const ci=await pyCacheInfo();NOSAVE=!ci.ready;
-    return p;
-    }finally{clearInterval(tick)}
+    return {
+      loadPackage: names=>pyRpc('loadPackages',{names:Array.isArray(names)?names:[names]},status),
+      writeFile: (path,data)=>pyRpc('writeFile',{path,data},status)
+    };
   })();
   pyP.catch(()=>{pyP=null});
   return pyP;
 }
 function cleanErr(m){const L=String(m).trim().split('\n');const i=L.map(x=>x.includes('<exec>')).lastIndexOf(true);const t=(i>=0?L.slice(i):L.slice(-4)).join('\n');return t.length>900?t.slice(-900):t}
 async function runPy(code,check,status,inputs){
-  const p=await ensurePy(status);
-  if(/sklearn|scikit|sqlite3|scipy/.test(code))status('Loading extra packages (scikit-learn / SQL), please wait…');
-  try{await p.loadPackagesFromImports(code,{messageCallback:()=>{},errorCallback:()=>{}})}catch(e){}
-  p.globals.set('_tmpq',inputs||[]);p.runPython('import builtins\nbuiltins._INQ=list(_tmpq)\ndel _tmpq');
-  const buf=[];p.setStdout({batched:s=>buf.push(s)});p.setStderr({batched:()=>{}});
-  const ns=p.runPython('{"__name__":"__main__"}');
-  let err=null,figs=[],pass=null,perr=null;
-  try{await p.runPythonAsync(code,{globals:ns})}catch(e){err=cleanErr(e.message)}
-  try{ns.set('_out',buf.join('\n'))}catch(x){}
-  if(!err&&check){try{pass=!!p.runPython('bool('+check+')',{globals:ns})}catch(x){pass=false;perr=cleanErr(x.message)}}
-  try{const r=p.runPython('_grab()');figs=r.toJs();r.destroy()}catch(e){}
-  ns.destroy();
-  return{out:buf.join('\n'),err,figs,pass,perr};
+  await ensurePy(status);
+  if(/sklearn|scikit|sqlite3|scipy/.test(code))status('Loading extra packages in the background…');
+  return await pyRpc('run',{code,check:check||null,inputs:inputs||[]},status);
 }
-
 
 const DSHELP=`
 import os, builtins
@@ -3112,7 +3065,7 @@ function codeCell(o){
       out.textContent=txt||(r.figs.length?'(chart below)':'(no printed output. Use print() to see values)');
       r.figs.forEach(b=>figs.append(el('img',{src:'data:image/png;base64,'+b,alt:'Chart output'})));
       if(o.check&&!r.err){if(r.pass){msg.className='msg ok';msg.textContent='✅ Correct! Well done.';o.onPass&&o.onPass()}else{msg.className='msg no';msg.textContent='❌ Not quite yet. Open Hint 1 (tools) or Hint 2 for help.'+(r.perr?' ('+r.perr.split('\n').pop()+')':'')}}
-    }catch(e){out.className='out err';out.textContent='The in-browser Python engine could not start here (it needs to download files). Use ⧉ Copy and run the code in Google Colab: colab.research.google.com';pyP=null}
+    }catch(e){out.className='out err';out.textContent='Python could not start in the background: '+(e&&e.message?e.message:'unknown error')+'. Check that py-worker.js is deployed beside index.html, then retry. Your saved Python cache has not been deleted.';pyP=null}
     run.disabled=false;
   });
   const cell=el('div',{class:'cell'},o.title?el('h3',{},o.title):null,ta,inWrap,el('div',{class:'row'},run,reset,copy),msg,out,figs);
@@ -3361,7 +3314,7 @@ function viewData(app){
       const buf=new Uint8Array(await f.arrayBuffer());
       const p=await ensurePy(s=>status.textContent=s);
       const safe=f.name.replace(/[^A-Za-z0-9._-]/g,'_');
-      p.FS.writeFile('/datasets/'+safe,buf);
+      await p.writeFile('/datasets/'+safe,buf);
       status.textContent='Loaded '+f.name+' ('+(f.size/1024).toFixed(0)+' KB). Running a first look…';
       const isX=/\.xlsx?m?$/i.test(safe);
       open({title:f.name,line:'Your uploaded file',note:f.size>10*1024*1024?'Large file: operations may be slow on a phone.':'',pre:''},(isX?'import openpyxl  # lets pandas read Excel files\n':'')+'df = load_uploaded("'+safe+'")');
@@ -3376,24 +3329,134 @@ function viewMore(app){
   app.append(pyCard(false));
   app.append(el('div',{class:'card'},el('h2',{},'🧭 How to learn effectively'),el('ul',{class:'pts'},
     ['<b>Type and run the code yourself.</b> Reading alone does not build skill.','<b>Change one thing, run again.</b> Break it on purpose, then fix it. That is how you learn.','<b>Read errors from the bottom up.</b> The last line says what went wrong.','<b>Little and often:</b> 30 minutes a day beats one long weekend session.','<b>Use the hints in order:</b> Hint 1 (tools), then Hint 2, and only then the solution.','<b>Use your own data.</b> Scores, sales or sports results are more fun than examples.','<b>Build one small project</b> from question to chart; that is your portfolio.','<b>Search the exact error message.</b> Every beginner has hit it before.'].map(h=>el('li',{html:h})))));
-  app.append(el('div',{class:'card'},el('h2',{},'🗓 8-week roadmap'),el('ul',{class:'pts'},
-    ['<b>Week 1:</b> Python basics (variables, arithmetic, lists, tuples, sets, dicts, loops, functions)','<b>Week 2:</b> NumPy arrays','<b>Weeks 3–4:</b> pandas: load, clean, filter, group','<b>Week 5:</b> SQL basics, then Matplotlib and seaborn charts','<b>Week 6:</b> Statistics: mean, spread, correlation, probability','<b>Week 7:</b> A mini project on a real Kaggle dataset','<b>Week 8:</b> Intro machine learning with scikit-learn, then ethics and a portfolio project'].map(h=>el('li',{html:h})))));
+  app.append(el('div',{class:'card'},el('h2',{},'🗓 20-week professional learning pathway'),el('ul',{class:'pts'},
+    ['<b>Weeks 1–4 · Foundations:</b> Python, functions, data structures, debugging and file handling.','<b>Weeks 5–6 · Numerical computing:</b> NumPy arrays, vectorisation and basic probability.','<b>Weeks 7–9 · Data work:</b> pandas, data cleaning, missing values, joins and exploratory analysis.','<b>Weeks 10–11 · Databases:</b> SQL queries, joins, grouping and SQLite from Python.','<b>Weeks 12–13 · Communication:</b> Matplotlib, seaborn, chart selection and analytical reporting.','<b>Weeks 14–15 · Statistics:</b> sampling, distributions, confidence intervals, hypothesis tests and regression.','<b>Weeks 16–18 · Machine learning:</b> supervised and unsupervised learning, train/test split, metrics and leakage prevention.','<b>Weeks 19–20 · Portfolio:</b> complete a capstone, write a README and present findings.'].map(h=>el('li',{html:h})))));
   app.append(el('div',{class:'card'},el('h2',{},'📄 Cheat sheet'),CHEAT.map(([n,c])=>el('details',{},el('summary',{},n),el('pre',{},c)))));
   app.append(el('div',{class:'card'},el('h2',{},'📖 Glossary'),el('dl',{},GLOSS.map(([t,d])=>[el('dt',{},t),el('dd',{},d)]))));
   LINKS.forEach(([h,l])=>app.append(el('div',{class:'card'},el('h2',{},'🔗 '+h),linkList(l))));
   app.append(el('p',{class:'stats'},'Python runs inside your browser using Pyodide. The “Listen” button uses your device’s text-to-speech. Everything on this page is for learning; examples inside lessons use small made-up data; the Data tab has real datasets.'));
 }
-const TABS=[['learn','📘','Learn'],['practice','🧪','Practice'],['quiz','❓','Quiz'],['data','🗂','Data'],['more','🧭','Guide']];
+function viewProjects(app){
+  onStatus=null;
+  app.append(el('div',{class:'plain',html:'<b>Learn by doing.</b> Each project follows a real data workflow: define a question, inspect data, clean it, analyse patterns, visualise findings and communicate a recommendation. Use the starter code, then extend it and save your final work in a GitHub portfolio.'}));
+  const projects=[
+    {n:'01 · Student performance analysis',level:'Beginner',goal:'A school wants to understand class performance and identify subjects that need support.',code:String.raw`import pandas as pd
+import matplotlib.pyplot as plt
+
+students = pd.DataFrame({
+    "student": ["Ada", "Tunde", "Mina", "David", "Zara", "Ife"],
+    "class": ["SS2", "SS2", "SS1", "SS1", "SS2", "SS1"],
+    "maths": [78, 54, 82, 61, 91, 48],
+    "english": [70, 63, 88, 59, 85, 55],
+    "physics": [81, 49, 76, 58, 89, 44]
+})
+
+print("Dataset shape:", students.shape)
+print("\nSummary:")
+print(students[["maths", "english", "physics"]].describe().round(1))
+students["average"] = students[["maths", "english", "physics"]].mean(axis=1)
+print("\nClass averages:")
+print(students.groupby("class")["average"].mean().round(1))
+students.plot(x="student", y=["maths", "english", "physics"], kind="bar")
+plt.title("Student scores by subject")
+plt.ylabel("Score (%)")
+plt.tight_layout()
+plt.show()`,tasks:['Check the number of rows and columns and inspect the summary statistics.','Calculate each learner’s average score.','Compare average performance by class and by subject.','Create one chart that communicates an important finding.','Write three evidence-based recommendations.'],deliver:'A short report with the question, data dictionary, cleaning decisions, two findings, one chart and practical recommendations.'},
+    {n:'02 · Retail sales investigation',level:'Beginner–Intermediate',goal:'A small business wants to know which products and months contribute most to revenue.',code:String.raw`import pandas as pd
+import matplotlib.pyplot as plt
+
+sales = pd.DataFrame({
+    "date": ["2026-01-04", "2026-01-18", "2026-02-02", "2026-02-15", "2026-03-03", "2026-03-19", "2026-03-27"],
+    "product": ["Rice", "Beans", "Rice", "Oil", "Beans", "Oil", "Rice"],
+    "units": [12, 8, 15, 10, 14, 7, 9],
+    "unit_price": [4200, 2800, 4200, 3500, 2800, 3500, 4200]
+})
+sales["date"] = pd.to_datetime(sales["date"])
+sales["revenue"] = sales["units"] * sales["unit_price"]
+sales["month"] = sales["date"].dt.month_name()
+print("Total revenue:", sales["revenue"].sum())
+print("\nRevenue by product:")
+print(sales.groupby("product")["revenue"].sum().sort_values(ascending=False))
+print("\nRevenue by month:")
+print(sales.groupby("month")["revenue"].sum())
+sales.groupby("product")["revenue"].sum().sort_values().plot(kind="barh")
+plt.title("Revenue by product")
+plt.xlabel("Revenue")
+plt.tight_layout()
+plt.show()`,tasks:['Create a revenue column and check the total revenue.','Rank products by revenue and units sold.','Compare monthly revenue and describe the trend.','Identify one limitation of this small sample.','Recommend one action the business could test.'],deliver:'A one-page sales insight report with a product ranking, monthly trend chart, caveats and one measurable business recommendation.'},
+    {n:'03 · Customer segmentation',level:'Intermediate',goal:'A retailer wants to group customers using purchase frequency and spending to tailor its service.',code:String.raw`import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import StandardScaler
+from sklearn.cluster import KMeans
+
+customers = pd.DataFrame({
+    "visits_per_month": [1,2,1,8,9,7,4,5,4,11,10,12],
+    "spend_per_month": [25,35,20,180,210,165,90,105,85,260,240,280]
+})
+X = StandardScaler().fit_transform(customers)
+model = KMeans(n_clusters=3, random_state=42, n_init=10)
+customers["segment"] = model.fit_predict(X)
+print(customers.groupby("segment").mean().round(1))
+plt.scatter(customers["visits_per_month"], customers["spend_per_month"], c=customers["segment"])
+plt.xlabel("Visits per month")
+plt.ylabel("Monthly spend")
+plt.title("Customer segments (K-means)")
+plt.tight_layout()
+plt.show()`,tasks:['Explain why visits and spending should be scaled before clustering.','Fit K-means and compare the segment averages.','Try two, three and four clusters; compare interpretability.','Describe each segment without assuming the labels have an order.','Suggest a useful and ethical action for each segment.'],deliver:'A reproducible notebook with the preprocessing steps, cluster comparison, labelled segment descriptions and a short limitations section.'},
+    {n:'04 · Predicting a numeric outcome',level:'Intermediate–Advanced',goal:'Build and evaluate a baseline model, then explain how well it generalises to unseen data.',code:String.raw`import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
+homes = pd.DataFrame({
+    "area_m2": [45,50,55,60,65,70,75,80,85,90,95,100,110,120],
+    "bedrooms": [1,1,2,2,2,2,3,3,3,3,3,4,4,4],
+    "price_million": [8,9,10,11,12,13,14,15,16,17,18,20,22,24]
+})
+X = homes[["area_m2", "bedrooms"]]
+y = homes["price_million"]
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42)
+model = LinearRegression().fit(X_train, y_train)
+pred = model.predict(X_test)
+print("MAE:", round(mean_absolute_error(y_test, pred), 2))
+print("RMSE:", round(mean_squared_error(y_test, pred) ** 0.5, 2))
+print("R-squared:", round(r2_score(y_test, pred), 3))
+print(pd.DataFrame({"actual": y_test, "predicted": pred}).round(2))`,tasks:['Separate features from the target and explain the difference.','Explain why a test set is needed.','Interpret MAE in the units of the target.','Compare the baseline with a simple alternative model.','Discuss sample size, omitted variables and responsible use.'],deliver:'A model card stating the intended use, data, split strategy, metrics, limitations and risks. Do not present this tiny teaching dataset as a real property valuation model.'}
+  ];
+  projects.forEach(p=>{
+    const card=el('div',{class:'card'});
+    card.append(el('div',{class:'row'},el('span',{class:'tag'},p.level)));
+    card.append(el('h3',{},p.n),el('p',{},p.goal),el('h3',{},'Your tasks'),el('ol',{class:'pts'},p.tasks.map(t=>el('li',{},t))));
+    const cell=codeCell({title:'Starter notebook · edit and run',code:p.code});
+    card.append(cell,el('h3',{},'Portfolio deliverable'),el('p',{},p.deliver));
+    app.append(card);
+  });
+  app.append(el('div',{class:'card'},el('h2',{},'Professional project checklist'),el('ul',{class:'pts'},[
+    'State a specific question and define what a useful answer would look like.',
+    'Record the dataset source, date, licence and meaning of each important column.',
+    'Keep raw data unchanged; document missing values, duplicates and transformations.',
+    'Use charts that answer the question, label axes and avoid misleading scales.',
+    'Separate training and test data before fitting predictive models; avoid data leakage.',
+    'Report uncertainty, limitations, possible bias and privacy considerations.',
+    'Make the work reproducible: explain how to run it and include a clear README.',
+    'Publish only data you are allowed to share; remove personal or identifying information.'
+  ].map(t=>el('li',{},t)))));
+  app.append(el('div',{class:'card'},el('h2',{},'Project mentor review'),el('p',{},'Use these questions to review your work with a tutor, peer or future AI mentor before publishing:'),el('ul',{class:'pts'},['Can another person understand the question without reading your code?','Can you explain why each cleaning step was necessary?','Do your chart and metrics directly answer the original question?','Have you checked whether missing or biased data could change the conclusion?','Can another learner reproduce the result from your README?','What would you collect or test next if this were a real client project?'].map(t=>el('li',{},t)))));
+  app.append(el('div',{class:'card'},el('h2',{},'Suggested portfolio structure'),el('pre',{class:'cmd'},'my-data-science-portfolio/\n  README.md\n  project-01-student-analysis/\n    notebook.ipynb\n    report.md\n    charts/\n  project-02-sales-analysis/\n    notebook.ipynb\n    report.md\n  project-03-customer-segmentation/\n    notebook.ipynb\n    model-notes.md'),el('p',{},'A strong portfolio explains the problem, decisions and findings. A notebook full of code without an explanation is not enough.')));
+}
+
+const TABS=[['learn','📘','Learn'],['practice','🧪','Practice'],['projects','🧰','Projects'],['quiz','❓','Quiz'],['data','🗂','Data'],['more','🧭','Guide']];
 function render(){
   stopSpeech();
   const app=document.getElementById('app');app.replaceChildren();
-  ({learn:viewLearn,practice:viewPractice,quiz:viewQuiz,data:viewData,more:viewMore})[S.tab](app);
+  ({learn:viewLearn,practice:viewPractice,projects:viewProjects,quiz:viewQuiz,data:viewData,more:viewMore})[S.tab](app);
   const nav=document.getElementById('nav');nav.replaceChildren(...TABS.map(([k,i,n])=>el('button',{class:S.tab===k?'on':'',onclick:()=>{S.tab=k;render()}},el('span',{},i),n)));
   progress();window.scrollTo(0,0);
 }
 function start(d){if(d&&typeof d==='object'){['tab','li','ei','pf','quiz','pm','ci'].forEach(k=>{if(k in d)S[k]=d[k]});if(d.done)S.done=fixDone(d.done);if(typeof d.best==='number')S.best=Math.max(S.best,d.best)}
   if(S.li!=null&&!LESSONS[S.li])S.li=null;initTheme();render();
-  pyCacheInfo().then(i=>{if(i.ready)setTimeout(()=>{ensurePy(()=>{}).catch(()=>{})},2500)})}
+  // Python is deliberately lazy: it starts only when the learner runs code or taps Download Python.
+}
 try{window.claude?.hot?.snapshot(()=>({tab:S.tab,li:S.li,ei:S.ei,pf:S.pf,pm:S.pm,ci:S.ci,quiz:S.quiz,done:S.done,best:S.best}))}catch(e){}
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 </script>

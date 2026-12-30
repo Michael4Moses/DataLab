@@ -61,3 +61,20 @@ The logo files are in `assets/`: `logo-mark.svg`, `logo-mark-reversed.svg`, `log
 - Python, pandas, NumPy, Matplotlib, seaborn and scikit-learn are loaded from the Pyodide CDN at run time; they are not included in this repository.
 - `input()` cannot pop up a prompt inside a web page, so answers are typed in a box under the code, one per line.
 - No licence file is included. Add one (for example MIT) before sharing the code publicly.
+
+
+## Recent improvements
+
+- Python runs in `py-worker.js`, a dedicated Web Worker, so long-running code and package loading do not block the DataLab interface.
+- The worker loads Pyodide and the core NumPy, pandas and Matplotlib packages only when a learner first runs code or explicitly downloads Python. Returning to the app does not automatically initialise Python.
+- The Service Worker preserves both `datalab-py-v1` and `datalab-pyodide` cache stores when the app shell is updated. The worker also has a Cache Storage fallback for Pyodide CDN requests.
+- The Projects tab includes guided student-performance, retail-sales, customer-segmentation and regression projects, with starter code, tasks and portfolio deliverables.
+- Machine-learning packages are loaded when needed (or when the learner taps the optional pre-download button). A first download still requires internet; subsequent use can work offline when the browser retains the caches.
+
+### Deployment note
+
+Deploy `index.html`, `sw.js`, and `py-worker.js` together at the same path. If `py-worker.js` is missing or served from a different directory, Python execution will fail. Bump the `VERSION` constant in `sw.js` for each future release.
+
+### Current scope
+
+The Projects tab provides guided practice and portfolio checklists. It does not yet provide cloud-based AI mentoring, automated GitHub publishing, or a verified professional certification; those require additional backend services or integrations.
