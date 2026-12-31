@@ -1,13 +1,16 @@
 /* DataLab Python runtime. Pyodide and all Python work stay off the UI thread. */
 'use strict';
-const PY_CACHE = 'datalab-py-v1';
+const PY_CACHE = 'datalab-py-v2';
 const CDN_PREFIX = 'https://cdn.jsdelivr.net/pyodide/';
 let pyodide = null;
 let initPromise = null;
 let snsLiteSource = '';
 let seabornState = 'not-loaded';
 
-// Fallback cache for browsers where the service worker is not controlling yet.
+let currentId = 0, dlBytes = 0, dlFiles = 0;
+function note(msg) { if (currentId) self.postMessage({id: currentId, type: 'progress', message: msg}); }
+// Fallback cache for when the service worker is not controlling the page yet.
+// Only complete, successful, non-opaque responses are kept, so a bad download is never saved.
 try {
   if (typeof caches !== 'undefined' && !self.__datalabFetchWrapped) {
     self.__datalabFetchWrapped = true;
@@ -15,15 +18,18 @@ try {
     self.fetch = async function(input, init) {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
       const method = (init && init.method) || (input && input.method) || 'GET';
+      const viaSW = !!(self.navigator && navigator.serviceWorker && navigator.serviceWorker.controller);
       if (method === 'GET' && url.startsWith(CDN_PREFIX)) {
-        try {
-          const cache = await caches.open(PY_CACHE);
-          const hit = await cache.match(url);
-          if (hit) return hit;
-          const response = await originalFetch(input, init);
-          if (response && response.ok) await cache.put(url, response.clone());
-          return response;
-        } catch (_) { return originalFetch(input, init); }
+        let cache = null;
+        if (!viaSW) { try { cache = await caches.open(PY_CACHE); const hit = await cache.match(url); if (hit) return hit; } catch (_) { cache = null; } }
+        const response = await originalFetch(input, init);
+        if (response && response.status === 200) {
+          const len = parseInt(response.headers.get('content-length') || '0', 10) || 0;
+          dlBytes += len; dlFiles++;
+          note('Downloading Python files… ' + (dlBytes / 1048576).toFixed(1) + ' MB so far');
+          if (cache) { try { await cache.put(url, response.clone()); } catch (_) {} }
+        }
+        return response;
       }
       return originalFetch(input, init);
     };
@@ -37,11 +43,12 @@ function fail(id, error) { self.postMessage({id, ok:false, error:String(error &&
 async function initialise(message, id) {
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    progress(id, 'Loading the Python runtime in the background…');
-    importScripts(message.py + 'pyodide.js');
-    pyodide = await loadPyodide({indexURL:message.py});
-    progress(id, 'Loading core data science libraries…');
-    await pyodide.loadPackage(['numpy','pandas','matplotlib']);
+    currentId = id;
+    progress(id, 'Loading the Python runtime…');
+    try { importScripts(message.py + 'pyodide.js'); }
+    catch (e) { throw new Error('Could not download the Python runtime. Check your internet connection and try again. (' + String(e && e.message || e) + ')'); }
+    try { pyodide = await loadPyodide({indexURL:message.py}); }
+    catch (e) { throw new Error('Python runtime failed to start: ' + String(e && e.message || e)); }
     progress(id, 'Preparing built-in practice datasets…');
     try { pyodide.FS.mkdirTree('/datasets'); } catch (_) {}
     for (const [name, csv] of Object.entries(message.datasets || {})) {
@@ -50,17 +57,18 @@ async function initialise(message, id) {
     pyodide.runPython(message.helper || '');
     pyodide.runPython(message.dshelp || '');
     snsLiteSource = message.snslite || '';
-    progress(id, 'Python is ready. Your code will run in the background.');
+    progress(id, 'Python is ready.');
+    currentId = 0;
     return true;
   })();
   try { return await initPromise; }
-  catch (error) { initPromise = null; pyodide = null; throw error; }
+  catch (error) { initPromise = null; pyodide = null; currentId = 0; throw error; }
 }
 
 async function ensureSeaborn() {
   if (seabornState === 'real' || seabornState === 'lite') return;
   try {
-    await pyodide.loadPackage('seaborn');
+    await pyodide.loadPackage(['numpy','pandas','matplotlib']);
     pyodide.runPython('import seaborn');
     seabornState = 'real';
   } catch (error) {
@@ -82,6 +90,13 @@ async function runCode(message, id) {
     await ensureSeaborn();
   }
   progress(id, 'Running your Python code…');
+  if (/\.plot\b|\.hist\(|\.boxplot\(|\.scatter\(/.test(code)) {
+    try { await pyodide.loadPackage(['numpy','pandas','matplotlib']); } catch (_) {}
+  }
+  if (/load_dataset|load_uploaded|read_csv|read_excel|DataFrame/.test(code)) {
+    progress(id, 'Loading pandas…');
+    try { await pyodide.loadPackage(['numpy','pandas'], {messageCallback: m => progress(id, m), errorCallback: m => progress(id, m)}); } catch (_) {}
+  }
   try {
     const importScan = seabornState === 'lite' ? code.replace(/^\s*import\s+seaborn[^\n]*$/gm, '').replace(/^\s*from\s+seaborn[^\n]*$/gm, '') : code;
     await pyodide.loadPackagesFromImports(importScan, {messageCallback: m => progress(id, m), errorCallback: m => progress(id, m)});
@@ -123,7 +138,7 @@ async function handle(message) {
         reply(id, {written:true});
       } else if (message.type === 'loadPackages') {
         const names = (message.names || []).filter(name => name && name !== 'sqlite3');
-        if (names.length) { progress(id, 'Downloading optional machine-learning libraries…'); await pyodide.loadPackage(names); }
+        if (names.length) { currentId = id; progress(id, 'Downloading optional machine-learning libraries…'); await pyodide.loadPackage(names, {messageCallback: m => progress(id, m), errorCallback: m => progress(id, m)}); currentId = 0; }
         reply(id, {loaded:names});
       } else throw new Error('Unknown worker command: ' + message.type);
     }
@@ -132,8 +147,34 @@ async function handle(message) {
 
 // A single execution queue prevents two learner programs from modifying the same
 // Python namespace or Matplotlib state at the same time.
+// Save the library files on the device without loading them into memory.
+async function prefetch(message, id) {
+  const base = message.py;
+  const lock = await (await fetch(base + 'pyodide-lock.json')).json();
+  const pk = lock.packages || {};
+  const want = new Set(), stack = [...(message.names || [])];
+  while (stack.length) {
+    const n = String(stack.pop()).toLowerCase();
+    if (want.has(n) || !pk[n]) continue;
+    want.add(n);
+    (pk[n].depends || []).forEach(d => stack.push(d));
+  }
+  const files = [...want].map(n => pk[n].file_name).filter(Boolean);
+  let done = 0;
+  for (const f of files) {
+    const url = /^https?:/.test(f) ? f : base + f;
+    try {
+      if (!(await caches.match(url))) { const r = await fetch(url); if (r && r.ok) await r.arrayBuffer(); }
+    } catch (_) {}
+    done++;
+    self.postMessage({id, type:'progress', message:'Saving libraries for offline use… ' + done + '/' + files.length});
+  }
+  return {files: files.length};
+}
+
 let queue = Promise.resolve();
 self.onmessage = event => {
   const message = event.data || {};
+  if (message.type === 'prefetch') { prefetch(message, message.id).then(r => reply(message.id, r), e => fail(message.id, e)); return; }
   queue = queue.then(() => handle(message)).catch(error => fail(message.id, error));
 };

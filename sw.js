@@ -1,6 +1,6 @@
 /* DataLab offline service worker. Preserve both Python cache stores across app updates. */
-const VERSION = 'datalab-v8';
-const PYTHON_CACHES = new Set(['datalab-py-v1', 'datalab-pyodide']);
+const VERSION = 'datalab-v9';
+const PYTHON_CACHES = new Set(['datalab-py-v2', 'datalab-pyodide-v2']);
 const SHELL = ['./', './index.html', './py-worker.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 const CDN = 'cdn.jsdelivr.net';
 self.addEventListener('install', event => {
@@ -15,11 +15,13 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.hostname === CDN && url.pathname.includes('/pyodide/')) {
     event.respondWith((async () => {
-      const cache = await caches.open('datalab-pyodide');
+      const cache = await caches.open('datalab-pyodide-v2');
       const hit = await cache.match(request);
       if (hit) return hit;
       const response = await fetch(request);
-      if (response && (response.ok || response.type === 'opaque')) await cache.put(request, response.clone());
+      // Keep only complete, successful files (scripts loaded without CORS arrive opaque and are allowed).
+      const good = response && ((response.status === 200 && response.type !== 'opaque') || (response.type === 'opaque' && /\.js$/.test(url.pathname)));
+      if (good) { try { await cache.put(request, response.clone()); } catch (_) {} }
       return response;
     })());
     return;

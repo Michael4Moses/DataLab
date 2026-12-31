@@ -39,3 +39,25 @@ The app now has self-review and mentor-style project questions, but it does not 
 8. Confirm that the app's navigation remains responsive while a longer Python task runs.
 
 JavaScript syntax and all four project starter Python snippets were checked before packaging. A full Android browser test still needs to be performed on a real device because the runtime and storage behaviour depend on the browser and its cache policies.
+
+## Update: Python starts on visit, Run toggles output, freeze protection (sw.js datalab-v9)
+
+- Python now starts in the background about half a second after the app opens (a small pill at the bottom shows progress). Tapping Run before it is ready waits for it and shows the progress.
+- The Run button toggles: Run shows the output and the button becomes "Hide output"; tapping again hides it; tapping once more runs the code again. Editing the code changes the button to "Run again".
+- Freeze protection: if the Python worker sends nothing for 60 s while running code (for example an endless loop) or 240 s while starting, it is stopped and restarted automatically with a clear message. Output is shortened above 20,000 characters and at most 6 charts are shown.
+- Download reliability: the cache names changed to `datalab-py-v2` and `datalab-pyodide-v2`, so any partial or damaged copy saved by older versions is removed. Only complete, successful downloads are saved. The worker reports MB downloaded and each failing step by name.
+- Seaborn: the worker imports the built-in seaborn-style module directly, because real seaborn is not part of the Pyodide 0.26 runtime.
+- Deploy all files together: index.html, sw.js, py-worker.js, manifest.webmanifest, README.md, assets/, icons/.
+
+## Update: libraries load only when needed
+
+- On visit only the small Python core starts. numpy, pandas and matplotlib are no longer loaded together.
+- Opening a lesson loads just the libraries its code uses (for example Python basics lessons load none; a pandas lesson loads numpy and pandas; a chart lesson loads matplotlib). The code also loads whatever it imports when you tap Run.
+- Seaborn, scikit-learn and SQL tools load only when code uses them.
+- Loaded libraries are saved on the device after the first download.
+
+## Update: background save of the libraries
+
+- About 4 seconds after Python starts, the worker quietly downloads the files for numpy, pandas and matplotlib (and what they depend on) and saves them on the device, without loading them into memory. Files already saved are skipped. It is skipped when the browser's Data Saver mode is on.
+- A library is loaded into memory only when a lesson or your code needs it, straight from the saved copy.
+- Prefetch runs outside the code queue, so it never delays running code, and it is not covered by the stuck-run watchdog.

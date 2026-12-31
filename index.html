@@ -22,7 +22,8 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);line-height:1.55;font-size:16px;padding-bottom:84px}
 h1,h2,h3{line-height:1.25;margin:0 0 .5rem}a{color:var(--acc)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-#installbtn[hidden],#ioshint[hidden]{display:none}.top #installbtn{margin-left:auto;margin-right:8px}#ioshint{background:var(--acc2);border-left:4px solid var(--acc);padding:8px 12px;border-radius:8px;margin:8px 0;font-size:.9rem}</style>
+#installbtn[hidden],#ioshint[hidden]{display:none}.top #installbtn{margin-left:auto;margin-right:8px}#ioshint{background:var(--acc2);border-left:4px solid var(--acc);padding:8px 12px;border-radius:8px;margin:8px 0;font-size:.9rem}.pystat{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:50;max-width:92vw;border:0;border-radius:999px;padding:8px 14px;font:600 .82rem/1.2 system-ui,sans-serif;background:#1F46C8;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25)}.pystat.ready{background:#1b7f4b}.pystat.error{background:#b3261e;cursor:pointer}.pystat[hidden]{display:none}
+</style>
 </head>
 <body>
 <style>
@@ -2923,40 +2924,49 @@ function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor
 /* ---------- PYTHON ENGINE (Pyodide in an offline-capable Web Worker) ---------- */
 const PY='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
 let pyP=null,seabornOK=true,seabornLite=false,seabornErr='';
-const PYCACHE='datalab-py-v1';
+const PYCACHE='datalab-py-v2',PYCACHE2='datalab-pyodide-v2';
+let PYSTATE='idle';const pyListeners=new Set();
+function pyNote(m,state){PYSTATE=state||'loading';const p=document.getElementById('pystat');if(p){p.hidden=false;p.className='pystat '+PYSTATE;p.textContent=PYSTATE==='error'?'🐍 '+(m||'Python problem')+' (tap to retry)':PYSTATE==='ready'?'🐍 Python is ready':'🐍 '+m;if(PYSTATE==='ready')setTimeout(()=>{if(PYSTATE==='ready')p.hidden=true},3500)}pyListeners.forEach(f=>{try{f(m)}catch(e){}})}
 const PYSTAT={bytes:0,files:0,hits:0,err:''};
 let NOSAVE=false, PYREADY=false, pyWorker=null, pyRequestId=0;
 const pyPending=new Map();
-function pyRpc(type,payload={},status){
-  if(!pyWorker)throw new Error('Python worker is not available');
+function pyKill(reason){
+  try{if(pyWorker)pyWorker.terminate()}catch(x){}
+  pyWorker=null;pyP=null;
+  for(const p of pyPending.values()){clearTimeout(p.timer);p.reject(new Error(reason))}
+  pyPending.clear();
+}
+function pyRpc(type,payload={},status,idleMs){
+  if(!pyWorker)createPyWorker();
   const id=++pyRequestId;
   return new Promise((resolve,reject)=>{
-    pyPending.set(id,{resolve,reject,status});
-    pyWorker.postMessage({id,type,...payload});
+    const rec={resolve,reject,status,timer:null,arm:null};
+    if(idleMs)rec.arm=()=>{clearTimeout(rec.timer);rec.timer=setTimeout(()=>{if(!pyPending.has(id))return;pyKill('Python stopped responding, so it was restarted. If your code has an endless loop, fix it and run again.')},(window.PY_IDLE_OVERRIDE||idleMs))};
+    pyPending.set(id,rec);if(rec.arm)rec.arm();
+    try{pyWorker.postMessage({id,type,...payload})}catch(x){pyPending.delete(id);clearTimeout(rec.timer);reject(x)}
   });
 }
 function createPyWorker(){
   if(pyWorker)return pyWorker;
-  pyWorker=new Worker('./py-worker.js');
-  pyWorker.onmessage=e=>{
+  const w=new Worker('./py-worker.js');pyWorker=w;
+  w.onmessage=e=>{
     const m=e.data||{},p=pyPending.get(m.id);if(!p)return;
-    if(m.type==='progress'){if(p.status)p.status(m.message);return}
-    pyPending.delete(m.id);
+    if(m.type==='progress'){if(p.arm)p.arm();if(p.status)p.status(m.message);return}
+    clearTimeout(p.timer);pyPending.delete(m.id);
     if(m.ok)p.resolve(m.result);else p.reject(new Error(m.error||'Python worker error'));
   };
-  pyWorker.onerror=e=>{
-    const err=new Error(e.message||'Python worker failed');
-    for(const p of pyPending.values())p.reject(err);pyPending.clear();
-    pyWorker=null;pyP=null;
+  w.onerror=e=>{
+    if(pyWorker!==w)return;
+    pyKill((e&&e.message)||'The Python worker file could not be loaded. Check that py-worker.js is next to index.html.');
   };
-  return pyWorker;
+  return w;
 }
 async function pyCacheInfo(){
   try{
     if(!('caches' in window))return{ok:false,files:0,mb:null};
     let keys=[],wasm=false;
     for(const n of await caches.keys()){
-      if(!(n===PYCACHE||n==='datalab-pyodide'))continue;
+      if(!(n===PYCACHE||n===PYCACHE2))continue;
       const c=await caches.open(n),ks=await c.keys();keys=keys.concat(ks);
       if(ks.some(k=>/pyodide\.asm\.wasm/.test(k.url)))wasm=true;
     }
@@ -2965,42 +2975,77 @@ async function pyCacheInfo(){
   }catch(x){return{ok:false,files:0,mb:null}}
 }
 async function pyClearCache(){
-  try{if(pyWorker){pyWorker.terminate();pyWorker=null}for(const [id,pending] of pyPending){pending.reject(new Error('The saved Python runtime was cleared. Start Python again to continue.'));pyPending.delete(id)}await caches.delete(PYCACHE);await caches.delete('datalab-pyodide')}catch(x){}
+  try{if(pyWorker){pyWorker.terminate();pyWorker=null}for(const [id,pending] of pyPending){pending.reject(new Error('The saved Python runtime was cleared. Start Python again to continue.'));pyPending.delete(id)}await caches.delete(PYCACHE);await caches.delete(PYCACHE2);await caches.delete('datalab-py-v1');await caches.delete('datalab-pyodide')}catch(x){}
   PYREADY=false;pyP=null;
 }
 function ensurePy(status){
-  if(pyP)return pyP;
-  pyP=(async()=>{
-    status('Preparing Python in the background…');
-    try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(x){}
-    createPyWorker();
-    const first=!PYREADY;
-    status(first?'Downloading Python (first use)…':'Starting Python from this device…');
-    await pyRpc('init',{py:PY,datasets:DATASETS,helper:HELPER,dshelp:DSHELP,snslite:SNSLITE},status);
-    const ci=await pyCacheInfo();NOSAVE=!ci.ready;
-    return {
-      loadPackage: names=>pyRpc('loadPackages',{names:Array.isArray(names)?names:[names]},status),
-      writeFile: (path,data)=>pyRpc('writeFile',{path,data},status)
-    };
-  })();
-  pyP.catch(()=>{pyP=null});
-  return pyP;
+  if(status)pyListeners.add(status);
+  if(!pyP){
+    const mine=(async()=>{
+      pyNote('Preparing Python…');
+      try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(x){}
+      createPyWorker();
+      const first=!PYREADY;
+      pyNote(first?'Downloading Python (first time only, about 30 MB)…':'Starting Python from this device…');
+      await pyRpc('init',{py:PY,datasets:DATASETS,helper:HELPER,dshelp:DSHELP,snslite:SNSLITE},pyNote,240000);
+      const ci=await pyCacheInfo();NOSAVE=!ci.ready;
+      pyNote('Python is ready','ready');
+      setTimeout(prefetchAll,4000);
+      return {
+        loadPackage: names=>pyRpc('loadPackages',{names:Array.isArray(names)?names:[names]},pyNote,120000),
+        writeFile: (path,data)=>pyRpc('writeFile',{path,data},pyNote)
+      };
+    })();
+    pyP=mine;
+    const done=()=>{pyListeners.clear()};
+    mine.then(done,e=>{done();if(pyP===mine)pyP=null;pyNote(String(e&&e.message||e).slice(0,140),'error')});
+  }
+  const cur=pyP;
+  if(status){const rm=()=>pyListeners.delete(status);cur.then(rm,rm)}
+  return cur;
+}
+function warmPy(){ensurePy(null).catch(()=>{})}
+/* After Python starts, quietly save numpy, pandas and matplotlib on the device (not loaded into memory). */
+let prefetched=false;
+function prefetchAll(){
+  if(prefetched||!pyWorker)return;
+  if(!/^https?:$/.test(location.protocol)||/claude\.(ai|com)$/.test(location.hostname))return;
+  try{if(navigator.connection&&navigator.connection.saveData)return}catch(e){}
+  prefetched=true;
+  pyRpc('prefetch',{py:PY,names:['numpy','pandas','matplotlib']},m=>pyNote(m)).then(()=>pyNote('Python is ready','ready'),()=>{prefetched=false;pyNote('Python is ready','ready')});
+}
+/* Libraries are loaded only when a lesson needs them. */
+function pkgsFor(text){
+  const s=String(text||''),n=new Set();
+  if(/\bnumpy\b|\bnp\./.test(s))n.add('numpy');
+  if(/\bpandas\b|load_dataset|load_uploaded|read_csv|DataFrame/.test(s)){n.add('numpy');n.add('pandas')}
+  if(/matplotlib|\bplt\.|seaborn|\bsns\.|\.plot\b|\.hist\(/.test(s)){n.add('numpy');n.add('matplotlib')}
+  if(/seaborn|\bsns\./.test(s)){n.add('pandas')}
+  return[...n];
+}
+const pkgDone=new Set();
+function prefetchPkgs(text){
+  const need=pkgsFor(text).filter(x=>!pkgDone.has(x));
+  if(!need.length||!/^https?:$/.test(location.protocol)||/claude\.(ai|com)$/.test(location.hostname))return;
+  need.forEach(x=>pkgDone.add(x));
+  ensurePy(null).then(p=>p.loadPackage(need)).then(()=>pyNote('Python is ready','ready'),()=>need.forEach(x=>pkgDone.delete(x)));
 }
 function cleanErr(m){const L=String(m).trim().split('\n');const i=L.map(x=>x.includes('<exec>')).lastIndexOf(true);const t=(i>=0?L.slice(i):L.slice(-4)).join('\n');return t.length>900?t.slice(-900):t}
 async function runPy(code,check,status,inputs){
   await ensurePy(status);
   if(/sklearn|scikit|sqlite3|scipy/.test(code))status('Loading extra packages in the background…');
-  return await pyRpc('run',{code,check:check||null,inputs:inputs||[]},status);
+  return await pyRpc('run',{code,check:check||null,inputs:inputs||[]},status,60000);
 }
 
 const HELPER=`
-import matplotlib
-matplotlib.use("agg")
-import matplotlib.pyplot as plt
-import io, base64, warnings
+import io, base64, warnings, sys, os
+os.environ["MPLBACKEND"] = "agg"
 warnings.filterwarnings("ignore")
 def _grab():
     out = []
+    if "matplotlib.pyplot" not in sys.modules:
+        return out
+    import matplotlib.pyplot as plt
     for n in plt.get_fignums():
         f = plt.figure(n)
         b = io.BytesIO()
@@ -3011,9 +3056,9 @@ def _grab():
 `;
 const DSHELP=`
 import os, builtins
-import pandas as pd
 os.chdir("/datasets")
 def load_dataset(name):
+    import pandas as pd
     """Load a built-in dataset: wine, breast_cancer, diabetes or iris."""
     path = "/datasets/" + name + ".csv"
     if not os.path.exists(path):
@@ -3021,6 +3066,7 @@ def load_dataset(name):
     return pd.read_csv(path)
 def load_uploaded(filename):
     """Load a file you uploaded in the Data tab (csv, tsv, txt or xlsx)."""
+    import pandas as pd
     path = "/datasets/" + filename
     low = filename.lower()
     if low.endswith((".xlsx", ".xlsm")):
@@ -3071,21 +3117,27 @@ function codeCell(o){
   const inBox=el('textarea',{class:'code',rows:'3',spellcheck:'false',autocapitalize:'off','aria-label':'Values for input()',placeholder:'One value per line'});inBox.value=o.inputs||'';
   const inWrap=el('div',{class:'inbox'},el('div',{class:'stats'},'⌨️ Values for input(): one per line, in the order the program asks'),inBox);
   const needIn=()=>/\binput\s*\(/.test(ta.value);const sync=()=>{inWrap.hidden=!needIn()};ta.addEventListener('input',sync);sync();
-  const reset=el('button',{class:'b g',onclick:()=>{ta.value=o.code;inBox.value=o.inputs||'';sync()}},'↺ Reset');
+  const reset=el('button',{class:'b g',onclick:()=>{ta.value=o.code;inBox.value=o.inputs||'';sync();if(typeof show==='function')show(false)}},'↺ Reset');
   const copy=el('button',{class:'b g',onclick:async()=>{try{await navigator.clipboard.writeText(ta.value);copy.textContent='Copied ✓';setTimeout(()=>copy.textContent='⧉ Copy',1500)}catch(e){ta.select()}}},'⧉ Copy');
+  let mode='run';
+  const show=b=>{out.hidden=!b;figs.hidden=!b;msg.hidden=!b;mode=b?'hide':'run';run.textContent=b?'🙈 Hide output':'▶ Run'};
+  ta.addEventListener('input',()=>{if(mode==='hide'){mode='run';run.textContent='▶ Run again'}});
+  const LIM=20000;
   run.addEventListener('click',async()=>{
-    run.disabled=true;msg.textContent='';msg.className='msg';figs.replaceChildren();out.hidden=false;out.className='out';out.textContent='Running…';
+    if(mode==='hide'){show(false);return}
+    run.disabled=true;msg.textContent='';msg.className='msg';figs.replaceChildren();out.hidden=false;figs.hidden=false;msg.hidden=false;out.className='out';out.textContent=PYSTATE==='ready'?'Running…':'Getting Python ready… this runs automatically when it is ready.';
     try{
       const r=await runPy(ta.value,o.check,s=>out.textContent=s,needIn()&&inBox.value.trim()!==''?inBox.value.replace(/\n+$/,'').split('\n'):[]);
       let txt=r.out;if(r.err){out.className='out err';txt=(txt?txt+'\n':'')+r.err;if(/seaborn/.test(r.err)&&!seabornOK)txt+='\n(seaborn could not be loaded: '+seabornErr+')'}
+      if(txt&&txt.length>LIM)txt=txt.slice(0,LIM)+'\n… (output shortened to keep the app fast)';
       out.textContent=txt||(r.figs.length?'(chart below)':'(no printed output. Use print() to see values)');
-      r.figs.forEach(b=>figs.append(el('img',{src:'data:image/png;base64,'+b,alt:'Chart output'})));
+      r.figs.slice(0,6).forEach(b=>figs.append(el('img',{src:'data:image/png;base64,'+b,alt:'Chart output'})));
       if(o.check&&!r.err){if(r.pass){msg.className='msg ok';msg.textContent='✅ Correct! Well done.';o.onPass&&o.onPass()}else{msg.className='msg no';msg.textContent='❌ Not quite yet. Open Hint 1 (tools) or Hint 2 for help.'+(r.perr?' ('+r.perr.split('\n').pop()+')':'')}}
-    }catch(e){out.className='out err';out.textContent='Python could not start in the background: '+(e&&e.message?e.message:'unknown error')+'. Check that py-worker.js is deployed beside index.html, then retry. Your saved Python cache has not been deleted.';pyP=null}
-    run.disabled=false;
+    }catch(e){out.className='out err';out.textContent='Python problem: '+(e&&e.message?e.message:'unknown error')+'\nTap Run to try again. Your saved Python files have not been deleted.'}
+    run.disabled=false;show(true);
   });
   const cell=el('div',{class:'cell'},o.title?el('h3',{},o.title):null,ta,inWrap,el('div',{class:'row'},run,reset,copy),msg,out,figs);
-  cell.setCode=c=>{ta.value=c;sync();ta.rows=Math.min(Math.max(c.split('\n').length+1,4),22)};cell.runNow=()=>run.click();
+  cell.setCode=c=>{ta.value=c;sync();ta.rows=Math.min(Math.max(c.split('\n').length+1,4),22)};cell.runNow=()=>{if(mode==='hide')show(false);run.click()};
   return cell;
 }
 
@@ -3217,6 +3269,7 @@ function viewLearn(app){
     return;
   }
   const L=LESSONS[S.li];
+  try{prefetchPkgs(L.cells.map(c=>c.code).join('\n'))}catch(e){}
   app.append(el('button',{class:'b g',onclick:()=>{S.li=null;render()}},'← All lessons'),
     el('div',{class:'card'},el('span',{class:'tag'},L.tag),el('h2',{},L.ic+' '+L.title),L.story?el('div',{class:'story',html:'<b>🎯 A real-life problem</b><br>'+L.story}):null,el('div',{class:'plain',html:'<b>In plain words:</b> '+L.plain}),el('ul',{class:'pts'},L.points.map(p=>el('li',{html:p}))),L.dia&&DIAG[L.dia]?el('div',{class:'dia',html:DIAG[L.dia]()}):null,L.extra?el('div',{html:L.extra}):null),
     voiceCard(L));
@@ -3471,7 +3524,11 @@ function render(){
 }
 function start(d){if(d&&typeof d==='object'){['tab','li','ei','pf','quiz','pm','ci'].forEach(k=>{if(k in d)S[k]=d[k]});if(d.done)S.done=fixDone(d.done);if(typeof d.best==='number')S.best=Math.max(S.best,d.best)}
   if(S.li!=null&&!LESSONS[S.li])S.li=null;initTheme();render();
-  // Python is deliberately lazy: it starts only when the learner runs code or taps Download Python.
+  // Python now starts as soon as the app opens, so it is ready when the learner taps Run.
+  try{
+    const pill=el('button',{id:'pystat',class:'pystat',hidden:'',onclick:()=>{if(PYSTATE==='error'){pyP=null;warmPy()}}});document.body.append(pill);
+    if(/^https?:$/.test(location.protocol)&&!/claude\.(ai|com)$/.test(location.hostname))setTimeout(warmPy,500);
+  }catch(e){}
 }
 try{window.claude?.hot?.snapshot(()=>({tab:S.tab,li:S.li,ei:S.ei,pf:S.pf,pm:S.pm,ci:S.ci,quiz:S.quiz,done:S.done,best:S.best}))}catch(e){}
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
