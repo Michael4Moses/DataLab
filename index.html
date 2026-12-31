@@ -2993,6 +2993,22 @@ async function runPy(code,check,status,inputs){
   return await pyRpc('run',{code,check:check||null,inputs:inputs||[]},status);
 }
 
+const HELPER=`
+import matplotlib
+matplotlib.use("agg")
+import matplotlib.pyplot as plt
+import io, base64, warnings
+warnings.filterwarnings("ignore")
+def _grab():
+    out = []
+    for n in plt.get_fignums():
+        f = plt.figure(n)
+        b = io.BytesIO()
+        f.savefig(b, format="png", dpi=110, bbox_inches="tight")
+        out.append(base64.b64encode(b.getvalue()).decode())
+    plt.close("all")
+    return out
+`;
 const DSHELP=`
 import os, builtins
 import pandas as pd
