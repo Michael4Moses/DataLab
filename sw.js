@@ -1,5 +1,5 @@
 /* DataLab offline service worker. Preserve both Python cache stores across app updates. */
-const VERSION = 'datalab-v9';
+const VERSION = 'datalab-v11';
 const PYTHON_CACHES = new Set(['datalab-py-v2', 'datalab-pyodide-v2']);
 const SHELL = ['./', './index.html', './py-worker.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 const CDN = 'cdn.jsdelivr.net';

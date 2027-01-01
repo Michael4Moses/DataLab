@@ -61,3 +61,16 @@ JavaScript syntax and all four project starter Python snippets were checked befo
 - About 4 seconds after Python starts, the worker quietly downloads the files for numpy, pandas and matplotlib (and what they depend on) and saves them on the device, without loading them into memory. Files already saved are skipped. It is skipped when the browser's Data Saver mode is on.
 - A library is loaded into memory only when a lesson or your code needs it, straight from the saved copy.
 - Prefetch runs outside the code queue, so it never delays running code, and it is not covered by the stuck-run watchdog.
+
+## Update: portfolio lessons (sw.js datalab-v10)
+
+- Three new lessons after the machine-learning lessons: Portfolio 1 (what a portfolio is and how to choose projects), Portfolio 2 (one project from start to finish), Portfolio 3 (GitHub, README, CV bullets and getting noticed).
+- Each has a real-life story, plain explanation, runnable code cells with line-by-line explanations, exercises (matching, ordering and code), 6 quiz questions and a spoken summary.
+
+## Update: statistics basics, pivot tables, reporting and motivation (sw.js datalab-v11)
+
+- New lessons: Statistics basics 1 to 3 (why statistics, types of data and charts, samples and bias), Statistics 4 (choosing the right tool and avoiding traps), pandas 7 (pivot tables in depth) and Communication (reports, slides and dashboards). Each has a story, exercises, 6 quiz questions and a spoken summary.
+- Guide is now the first tab. First-time visitors open on it (the tab pulses until it has been opened). The Learn page carries a soft reminder to read it.
+- "All lessons" is a large sticky button at the top of every lesson and is repeated at the bottom.
+- Motivation: levels (XP), a daily streak, celebrations (toast and confetti), a Continue button, a 5-minute challenge button, a daily encouragement line, and a checklist of every section with live progress bars.
+- The Python status pill now sits above the bottom navigation.

@@ -97,6 +97,20 @@ async function runCode(message, id) {
     progress(id, 'Loading pandas…');
     try { await pyodide.loadPackage(['numpy','pandas'], {messageCallback: m => progress(id, m), errorCallback: m => progress(id, m)}); } catch (_) {}
   }
+  // Machine-learning tools are loaded explicitly so a failed download is reported instead of hidden.
+  const heavy = [];
+  if (/\bsklearn\b|scikit/.test(code)) heavy.push('scikit-learn');
+  if (/\bscipy\b/.test(code)) heavy.push('scipy');
+  if (heavy.length) {
+    const need = ['numpy','pandas', ...heavy];
+    progress(id, 'Loading ' + heavy.join(' and ') + ' (large, first time needs internet)…');
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { await pyodide.loadPackage(need, {messageCallback: m => progress(id, m), errorCallback: m => progress(id, m)}); lastErr = null; break; }
+      catch (e) { lastErr = e; progress(id, 'Retrying the download…'); }
+    }
+    if (lastErr) throw new Error('Could not load ' + heavy.join(' and ') + ': ' + String(lastErr && lastErr.message || lastErr) + '. Check your internet connection and run again.');
+  }
   try {
     const importScan = seabornState === 'lite' ? code.replace(/^\s*import\s+seaborn[^\n]*$/gm, '').replace(/^\s*from\s+seaborn[^\n]*$/gm, '') : code;
     await pyodide.loadPackagesFromImports(importScan, {messageCallback: m => progress(id, m), errorCallback: m => progress(id, m)});
